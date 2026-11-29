@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { randomUUID } from 'crypto';
 import * as argon2 from 'argon2';
 import { PublicUser, User } from '../users/user.model';
 import { UsersService } from '../users/users.service';
@@ -90,6 +91,7 @@ export class AuthService {
         secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
         expiresIn: '7d',
         algorithm: 'HS256',
+        jwtid: randomUUID(),
       },
     );
     return { accessToken, refreshToken };

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { User } from './user.model';
+import { User, UserRole } from './user.model';
 
 @Injectable()
 export class UsersService {
@@ -21,7 +21,7 @@ export class UsersService {
       email,
       passwordHash,
       refreshHash: null,
-      roles: ['student'],
+      roles: [UserRole.STUDENT],
     };
     this.users.push(user);
     return user;

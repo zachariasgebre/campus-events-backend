@@ -1,21 +1,25 @@
 @baseUrl = http://localhost:3001/api
 @email = jwt-student@example.edu
 @password = CampusStudent7!
-# Paste the returned tokens into these variables after login/refresh.
+# Log in, then paste the returned access and refresh tokens here.
 @accessToken = replace-with-access-token
 @refreshToken = replace-with-refresh-token
+# For role-specific API calls, use access tokens minted by a trusted local test setup.
+@adminToken = replace-with-admin-access-token
+@organizerToken = replace-with-organizer-access-token
+@studentToken = replace-with-student-access-token
 
-### Public registration (201)
+### Public registration (201); role is assigned by the server as STUDENT
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
 { "email": "{{email}}", "password": "{{password}}" }
 
-### Registration rejects privileged client roles (400)
+### Registration rejects a client-supplied role (400)
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
-{ "email": "admin@example.edu", "password": "{{password}}", "roles": ["admin"] }
+{ "email": "admin@example.edu", "password": "{{password}}", "roles": ["ADMIN"] }
 
 ### Duplicate registration (409 after successful registration)
 POST {{baseUrl}}/auth/register
@@ -42,11 +46,7 @@ GET {{baseUrl}}/auth/me
 GET {{baseUrl}}/auth/me
 Authorization: Bearer {{accessToken}}
 
-### Protected events list (200 with token)
-GET {{baseUrl}}/events
-Authorization: Bearer {{accessToken}}
-
-### Rotate refresh token (200); replace both variables with returned values
+### Rotate refresh token (200)
 POST {{baseUrl}}/auth/refresh
 Content-Type: application/json
 
@@ -61,3 +61,56 @@ POST {{baseUrl}}/auth/refresh
 Content-Type: application/json
 
 { "refreshToken": "{{refreshToken}}" }
+
+### Student lists only published events (200)
+GET {{baseUrl}}/events
+Authorization: Bearer {{studentToken}}
+
+### Organizer updates owned event 1 (200)
+PATCH {{baseUrl}}/events/1
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{ "title": "Organizer-owned event updated" }
+
+### Organizer cannot update event 3 owned by another organizer (404)
+PATCH {{baseUrl}}/events/3
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{ "title": "Must not update" }
+
+### Student cannot update event 1 (403)
+PATCH {{baseUrl}}/events/1
+Authorization: Bearer {{studentToken}}
+Content-Type: application/json
+
+{ "title": "Must not update" }
+
+### Admin updates any event (200)
+PATCH {{baseUrl}}/events/3
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "description": "Updated by an administrator" }
+
+### Organizer updates session 1 under owned event 2 (200)
+PATCH {{baseUrl}}/events/2/sessions/1
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{ "title": "Updated robotics session" }
+
+### Organizer cannot update another owner's session 5 (404)
+PATCH {{baseUrl}}/events/3/sessions/5
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{ "title": "Must not update" }
+
+### Mismatched parent event/session IDs (404)
+PATCH {{baseUrl}}/events/2/sessions/5
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "title": "Wrong parent" }

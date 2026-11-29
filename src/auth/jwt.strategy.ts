@@ -2,11 +2,12 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { UserRole } from '../users/user.model';
 
 export interface AccessTokenPayload {
   sub: number;
   email: string;
-  roles: string[];
+  roles: UserRole[];
   iat?: number;
   exp?: number;
 }
@@ -23,7 +24,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   validate(payload: AccessTokenPayload) {
-    if (!Number.isInteger(payload.sub) || !payload.email || !Array.isArray(payload.roles)) {
+    const validRoles = Object.values(UserRole) as string[];
+    if (
+      !Number.isInteger(payload.sub) ||
+      !payload.email ||
+      !Array.isArray(payload.roles) ||
+      !payload.roles.every((role) => validRoles.includes(role))
+    ) {
       throw new UnauthorizedException();
     }
     return { id: payload.sub, email: payload.email, roles: payload.roles };

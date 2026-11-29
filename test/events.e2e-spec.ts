@@ -2,7 +2,6 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import request = require('supertest');
-import { AppModule } from '../src/app.module';
 
 describe('Campus Events API with JWT authentication (e2e)', () => {
   let app: INestApplication;
@@ -16,6 +15,7 @@ describe('Campus Events API with JWT authentication (e2e)', () => {
   beforeAll(async () => {
     process.env.JWT_ACCESS_SECRET = 'e2e-access-secret-that-is-long-and-unique';
     process.env.JWT_REFRESH_SECRET = 'e2e-refresh-secret-that-is-different-and-long';
+    const { AppModule } = await import('../src/app.module');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
@@ -31,7 +31,7 @@ describe('Campus Events API with JWT authentication (e2e)', () => {
 
   it('registers a user and returns only safe fields', async () => {
     const response = await api().post('/api/auth/register').send({ email, password }).expect(201);
-    expect(response.body).toMatchObject({ id: 1, email, roles: ['student'] });
+    expect(response.body).toMatchObject({ id: 1, email, roles: ['STUDENT'] });
     expect(response.body).not.toHaveProperty('passwordHash');
     expect(response.body).not.toHaveProperty('refreshHash');
   });
@@ -42,7 +42,7 @@ describe('Campus Events API with JWT authentication (e2e)', () => {
 
   it('rejects invalid registration values and client-supplied roles', async () => {
     await api().post('/api/auth/register').send({ email: 'bad', password: 'short' }).expect(400);
-    await api().post('/api/auth/register').send({ email: 'admin@example.edu', password, roles: ['admin'] }).expect(400);
+    await api().post('/api/auth/register').send({ email: 'admin@example.edu', password, roles: ['ADMIN'] }).expect(400);
   });
 
   it('allows public login without an access token and returns a token pair', async () => {
@@ -62,14 +62,14 @@ describe('Campus Events API with JWT authentication (e2e)', () => {
   it('rejects /me without a token and accepts a valid bearer token', async () => {
     await api().get('/api/auth/me').expect(401);
     const response = await api().get('/api/auth/me').set('Authorization', `Bearer ${accessToken}`).expect(200);
-    expect(response.body).toMatchObject({ id: 1, email, roles: ['student'] });
+    expect(response.body).toMatchObject({ id: 1, email, roles: ['STUDENT'] });
   });
 
   it('rejects tampered and expired bearer tokens', async () => {
     const tampered = `${accessToken.slice(0, -1)}x`;
     await api().get('/api/auth/me').set('Authorization', `Bearer ${tampered}`).expect(401);
     const expired = await app.get(JwtService).signAsync(
-      { sub: 1, email, roles: ['student'] },
+      { sub: 1, email, roles: ['STUDENT'] },
       { secret: process.env.JWT_ACCESS_SECRET, expiresIn: '-1s', algorithm: 'HS256' },
     );
     await api().get('/api/auth/me').set('Authorization', `Bearer ${expired}`).expect(401);

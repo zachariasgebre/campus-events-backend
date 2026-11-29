@@ -1,0 +1,136 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import request = require('supertest');
+import { UserRole } from '../src/users/user.model';
+
+describe('Campus Fair authorization (e2e)', () => {
+  let app: INestApplication;
+  const api = () => request(app.getHttpServer());
+
+  beforeAll(async () => {
+    process.env.JWT_ACCESS_SECRET = 'authorization-e2e-access-secret-long-and-unique';
+    process.env.JWT_REFRESH_SECRET = 'authorization-e2e-refresh-secret-different';
+    const { AppModule } = await import('../src/app.module');
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    delete process.env.JWT_ACCESS_SECRET;
+    delete process.env.JWT_REFRESH_SECRET;
+  });
+
+  async function token(id: number, role: UserRole): Promise<string> {
+    return app.get(JwtService).signAsync(
+      { sub: id, email: `user-${id}@example.edu`, roles: [role] },
+      { secret: process.env.JWT_ACCESS_SECRET, expiresIn: '15m', algorithm: 'HS256' },
+    );
+  }
+
+  async function bearer(id: number, role: UserRole) {
+    return `Bearer ${await token(id, role)}`;
+  }
+
+  it('allows ADMIN to update an event owned by another organizer', async () => {
+    const response = await api().patch('/api/events/3').set('Authorization', await bearer(1, UserRole.ADMIN))
+      .send({ description: 'Updated by admin' }).expect(200);
+    expect(response.body.description).toBe('Updated by admin');
+    expect(response.body.organizerId).toBe(20);
+  });
+
+  it('allows an ORGANIZER to update their own event', async () => {
+    const response = await api().patch('/api/events/1').set('Authorization', await bearer(10, UserRole.ORGANIZER))
+      .send({ title: 'Organizer-owned event updated' }).expect(200);
+    expect(response.body.title).toBe('Organizer-owned event updated');
+    expect(response.body.organizerId).toBe(10);
+  });
+
+  it('conceals another organizer event with 404 and rejects STUDENT updates with 403', async () => {
+    await api().patch('/api/events/3').set('Authorization', await bearer(10, UserRole.ORGANIZER))
+      .send({ title: 'No access' }).expect(404);
+    await api().patch('/api/events/1').set('Authorization', await bearer(30, UserRole.STUDENT))
+      .send({ title: 'No access' }).expect(403);
+  });
+
+  it('allows an ORGANIZER to update a session under their event', async () => {
+    const response = await api().patch('/api/events/2/sessions/1')
+      .set('Authorization', await bearer(10, UserRole.ORGANIZER))
+      .send({ title: 'Robotics introduction' }).expect(200);
+    expect(response.body.title).toBe('Robotics introduction');
+    expect(response.body.eventId).toBe(2);
+  });
+
+  it('conceals another organizer session and rejects STUDENT session updates', async () => {
+    await api().patch('/api/events/3/sessions/5').set('Authorization', await bearer(10, UserRole.ORGANIZER))
+      .send({ title: 'No access' }).expect(404);
+    await api().patch('/api/events/2/sessions/1').set('Authorization', await bearer(30, UserRole.STUDENT))
+      .send({ title: 'No access' }).expect(403);
+  });
+
+  it('returns 404 for a missing event and a session linked to a different parent event', async () => {
+    const admin = await bearer(1, UserRole.ADMIN);
+    await api().patch('/api/events/999/sessions/1').set('Authorization', admin).send({ title: 'No event' }).expect(404);
+    await api().patch('/api/events/2/sessions/5').set('Authorization', admin).send({ title: 'Wrong parent' }).expect(404);
+  });
+
+  it('allows ORGANIZER creation, assigns ownership from req.user, and denies STUDENT creation', async () => {
+    const response = await api().post('/api/events').set('Authorization', await bearer(10, UserRole.ORGANIZER))
+      .send({
+        title: 'Organizer-created event',
+        description: 'Created for authorization coverage.',
+        location: 'Campus Hall',
+        eventDate: '2030-05-20T16:00:00.000Z',
+        category: 'Workshop',
+        isPublished: true,
+      }).expect(201);
+    expect(response.body.organizerId).toBe(10);
+
+    await api().post('/api/events').set('Authorization', await bearer(30, UserRole.STUDENT))
+      .send({
+        title: 'Student-created event',
+        description: 'Must be denied.',
+        location: 'Campus Hall',
+        eventDate: '2030-05-20T16:00:00.000Z',
+        category: 'Workshop',
+        isPublished: true,
+      }).expect(403);
+  });
+
+  it('does not trust organizerId from create or update request bodies', async () => {
+    const organizer = await bearer(10, UserRole.ORGANIZER);
+    const body = {
+      title: 'Attempted owner spoof',
+      description: 'Must be rejected.',
+      location: 'Campus Hall',
+      eventDate: '2030-05-20T16:00:00.000Z',
+      category: 'Workshop',
+      isPublished: true,
+      organizerId: 20,
+    };
+    await api().post('/api/events').set('Authorization', organizer).send(body).expect(400);
+    await api().patch('/api/events/1').set('Authorization', organizer).send({ organizerId: 20 }).expect(400);
+  });
+
+  it('limits STUDENT event views to published events', async () => {
+    const response = await api().get('/api/events').set('Authorization', await bearer(30, UserRole.STUDENT)).expect(200);
+    expect(response.body.items.every((event: { isPublished: boolean }) => event.isPublished)).toBe(true);
+    await api().get('/api/events/5').set('Authorization', await bearer(30, UserRole.STUDENT)).expect(404);
+  });
+
+  it('lets an owner delete their event', async () => {
+    const organizer = await bearer(10, UserRole.ORGANIZER);
+    const response = await api().delete('/api/events/6').set('Authorization', organizer).expect(200);
+    expect(response.body.id).toBe(6);
+    await api().get('/api/events/6').set('Authorization', organizer).expect(404);
+  });
+
+  it('allows ADMIN to delete any event and rejects deleting another organizer event', async () => {
+    await api().delete('/api/events/4').set('Authorization', await bearer(10, UserRole.ORGANIZER)).expect(404);
+    await api().delete('/api/events/4').set('Authorization', await bearer(1, UserRole.ADMIN)).expect(200);
+  });
+});
