@@ -43,6 +43,31 @@ describe('Campus Fair authorization (e2e)', () => {
     expect(response.body.organizerId).toBe(20);
   });
 
+  it('covers event and session update cases 1 through 9 from the authorization plan', async () => {
+    const admin = await bearer(1, UserRole.ADMIN);
+    const owner = await bearer(10, UserRole.ORGANIZER);
+    const otherOrganizer = await bearer(20, UserRole.ORGANIZER);
+    const student = await bearer(30, UserRole.STUDENT);
+
+    await api().patch('/api/events/102').set('Authorization', admin).send({ title: 'Admin art update' }).expect(200);
+    await api().patch('/api/events/101').set('Authorization', owner).send({ title: 'Owner robotics update' }).expect(200);
+    const hiddenEvent = await api().patch('/api/events/102').set('Authorization', owner).send({ title: 'Hidden update' }).expect(404);
+    const missingEvent = await api().patch('/api/events/9999').set('Authorization', owner).send({ title: 'Missing update' }).expect(404);
+    expect(hiddenEvent.body.message).toBe(missingEvent.body.message);
+    await api().patch('/api/events/101').set('Authorization', student).send({ title: 'Student update' }).expect(403);
+
+    await api().patch('/api/events/101/sessions/101').set('Authorization', owner)
+      .send({ title: 'Updated robotics demo' }).expect(200);
+    await api().patch('/api/events/102/sessions/102').set('Authorization', owner)
+      .send({ title: 'Hidden session update' }).expect(404);
+    await api().patch('/api/events/101/sessions/101').set('Authorization', student)
+      .send({ title: 'Student session update' }).expect(403);
+    await api().patch('/api/events/9999').set('Authorization', otherOrganizer)
+      .send({ title: 'Missing event' }).expect(404);
+    await api().patch('/api/events/101/sessions/102').set('Authorization', admin)
+      .send({ title: 'Wrong parent' }).expect(404);
+  });
+
   it('allows an ORGANIZER to update their own event', async () => {
     const response = await api().patch('/api/events/1').set('Authorization', await bearer(10, UserRole.ORGANIZER))
       .send({ title: 'Organizer-owned event updated' }).expect(200);

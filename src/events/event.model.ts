@@ -7,6 +7,7 @@ export interface Event {
   category: string;
   isPublished: boolean;
   organizerId: number;
+  posterFile?: string;
 }
 
 export interface Session {

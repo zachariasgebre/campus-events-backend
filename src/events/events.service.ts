@@ -6,6 +6,11 @@ import { UpdateEventDto } from './dto/update-event.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { AuthenticatedUser, EventPolicy } from './event.policy';
 import { Event, PaginatedEvents, Session } from './event.model';
+import { MailService } from '../mail/mail.service';
+import { UsersService } from '../users/users.service';
+import { promises as fs } from 'fs';
+import { join } from 'path';
+import { randomBytes } from 'crypto';
 
 const dateFromToday = (offsetDays: number, hour = 17) => {
   const date = new Date();
@@ -17,6 +22,8 @@ const dateFromToday = (offsetDays: number, hour = 17) => {
 @Injectable()
 export class EventsService {
   private readonly events: Event[] = [
+    { id: 101, title: 'Robotics Showcase', description: 'Campus robotics projects and demonstrations.', location: 'Engineering Hall', eventDate: dateFromToday(8), category: 'Showcase', isPublished: true, organizerId: 10 },
+    { id: 102, title: 'Student Art Exhibition', description: 'Artwork created by campus students.', location: 'Arts Center', eventDate: dateFromToday(12), category: 'Arts', isPublished: true, organizerId: 20 },
     { id: 1, title: 'Welcome Week Meetup', description: 'Meet new students and campus clubs.', location: 'Student Union', eventDate: dateFromToday(-12), category: 'Community', isPublished: true, organizerId: 10 },
     { id: 2, title: 'Intro to Robotics', description: 'Build and program a small robot with the engineering club.', location: 'Engineering Lab 2', eventDate: dateFromToday(3), category: 'Workshop', isPublished: true, organizerId: 10 },
     { id: 3, title: 'Spring Arts Showcase', description: 'Student performances and gallery exhibits.', location: 'Arts Center', eventDate: dateFromToday(15), category: 'Arts', isPublished: true, organizerId: 20 },
@@ -30,15 +37,17 @@ export class EventsService {
   ];
 
   private readonly sessions: Session[] = [
+    { id: 101, eventId: 101, title: 'Autonomous Robotics Demo', speaker: 'Robotics Club', startTime: '10:00', endTime: '10:45' },
+    { id: 102, eventId: 102, title: 'Opening Gallery Walk', speaker: 'Student Art Council', startTime: '14:00', endTime: '15:00' },
     { id: 1, eventId: 2, title: 'Robot Basics', speaker: 'Prof. Maya Chen', startTime: '10:00', endTime: '10:45' },
     { id: 2, eventId: 2, title: 'Build and Test', speaker: 'Robotics Club', startTime: '11:00', endTime: '12:00' },
     { id: 3, eventId: 4, title: 'Finding Your First Role', speaker: 'Jordan Lee', startTime: '16:00', endTime: '16:40' },
     { id: 4, eventId: 4, title: 'Alumni Q&A', speaker: 'Climate Tech Alumni Panel', startTime: '16:45', endTime: '17:30' },
     { id: 5, eventId: 3, title: 'Gallery Opening', speaker: 'Student Arts Council', startTime: '18:00', endTime: '19:00' },
   ];
-  private nextEventId = 11;
+  private nextEventId = 103;
 
-  constructor(private readonly policy: EventPolicy) {}
+  constructor(private readonly policy: EventPolicy, private readonly mail: MailService, private readonly users: UsersService) {}
 
   findAll(query: ListEventsQueryDto, user: AuthenticatedUser): PaginatedEvents {
     let results = this.visibleEvents(user);
@@ -85,17 +94,64 @@ export class EventsService {
     return event;
   }
 
-  updateEvent(id: number, dto: UpdateEventDto, user: AuthenticatedUser): Event {
-    const event = this.getEventOrThrow(id);
-    this.policy.assertCanManage(user, event);
-    Object.assign(event, dto);
+  async update(user: AuthenticatedUser, id: number, dto: UpdateEventDto): Promise<Event> {
+    const event = this.events.find((item) => item.id === id);
+    if (!event) throw new NotFoundException('Event not found');
+    if (!this.policy.canManage(user, event)) {
+      if (this.policy.isOrganizer(user)) {
+        throw new NotFoundException('Event not found');
+      }
+      throw new ForbiddenException('Students cannot modify events or sessions');
+    }
+    const { title, description, location, eventDate, category, isPublished } = dto;
+    Object.assign(event, Object.fromEntries(Object.entries({ title, description, location, eventDate, category, isPublished }).filter(([, value]) => value !== undefined)));
+    if (user.id !== event.organizerId) {
+      const email = this.users.findEmailById(event.organizerId);
+      if (email && this.mail.isConfigured()) {
+        try {
+          await this.mail.sendEventUpdated(email, event.title);
+        } catch (error) {
+          this.mail.logFailure(error);
+        }
+      }
+    }
     return event;
   }
 
-  deleteEvent(id: number, user: AuthenticatedUser): Event {
+  async updateEvent(id: number, dto: UpdateEventDto, user: AuthenticatedUser): Promise<Event> {
+    return this.update(user, id, dto);
+  }
+
+  async savePoster(user: AuthenticatedUser, eventId: number, file: Express.Multer.File) {
+    const event = this.events.find((item) => item.id === eventId);
+    if (!event) throw new NotFoundException('Event not found');
+    if (!this.policy.canManage(user, event)) {
+      if (this.policy.isOrganizer(user)) throw new NotFoundException('Event not found');
+      throw new ForbiddenException('Students cannot modify events or sessions');
+    }
+    const extension = file.mimetype === 'image/jpeg' ? '.jpg' : '.png';
+    const filename = `${Date.now()}-${randomBytes(8).toString('hex')}${extension}`;
+    const uploadDirectory = join(process.cwd(), 'uploads');
+    await fs.mkdir(uploadDirectory, { recursive: true });
+    await fs.writeFile(join(uploadDirectory, filename), file.buffer, { flag: 'wx' });
+    const oldPoster = event.posterFile;
+    event.posterFile = filename;
+    if (oldPoster) await fs.unlink(join(uploadDirectory, oldPoster)).catch(() => undefined);
+    return { eventId: event.id, posterFile: filename };
+  }
+
+  async getPoster(user: AuthenticatedUser, eventId: number) {
+    const event = this.getEventOrThrow(eventId);
+    this.policy.assertCanView(user, event);
+    if (!event.posterFile) throw new NotFoundException('Poster not found');
+    return { path: join(process.cwd(), 'uploads', event.posterFile), filename: event.posterFile };
+  }
+
+  async deleteEvent(id: number, user: AuthenticatedUser): Promise<Event> {
     const event = this.getEventOrThrow(id);
     this.policy.assertCanManage(user, event);
     this.events.splice(this.events.indexOf(event), 1);
+    if (event.posterFile) await fs.unlink(join(process.cwd(), 'uploads', event.posterFile)).catch(() => undefined);
     for (let index = this.sessions.length - 1; index >= 0; index--) {
       if (this.sessions[index].eventId === id) this.sessions.splice(index, 1);
     }
@@ -103,11 +159,18 @@ export class EventsService {
   }
 
   updateSession(eventId: number, sessionId: number, dto: UpdateSessionDto, user: AuthenticatedUser): Session {
-    const event = this.getEventOrThrow(eventId);
+    const event = this.events.find((item) => item.id === eventId);
+    if (!event) throw new NotFoundException('Event not found');
     const session = this.sessions.find((item) => item.id === sessionId);
     if (!session || session.eventId !== event.id) throw new NotFoundException('Session not found');
-    this.policy.assertCanManage(user, event);
-    Object.assign(session, dto);
+    if (!this.policy.canManage(user, event)) {
+      if (this.policy.isOrganizer(user)) {
+        throw new NotFoundException('Event not found');
+      }
+      throw new ForbiddenException('Students cannot modify events or sessions');
+    }
+    const { title, speaker, startTime, endTime } = dto;
+    Object.assign(session, Object.fromEntries(Object.entries({ title, speaker, startTime, endTime }).filter(([, value]) => value !== undefined)));
     return session;
   }
 
@@ -127,10 +190,10 @@ export class EventsService {
   }
 
   private visibleEvents(user: AuthenticatedUser): Event[] {
-    if (user.roles.includes(UserRole.ADMIN) || user.roles.includes(UserRole.ORGANIZER)) {
+    if (user.roles?.includes(UserRole.ADMIN) || user.roles?.includes(UserRole.ORGANIZER) || user.role === UserRole.ADMIN || user.role === UserRole.ORGANIZER) {
       return [...this.events];
     }
-    if (!user.roles.includes(UserRole.STUDENT)) {
+    if (!user.roles?.includes(UserRole.STUDENT) && user.role !== UserRole.STUDENT) {
       throw new ForbiddenException('Unrecognized role');
     }
     return this.events.filter((event) => event.isPublished);

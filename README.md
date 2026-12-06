@@ -40,6 +40,16 @@ Roles are `ADMIN`, `ORGANIZER`, and `STUDENT`.
 
 The controller uses an authorization guard and reusable `EventPolicy`; the service repeats the ownership checks before changing data. This keeps the invariant enforced even when a service method is called outside the HTTP controller.
 
+## Optional extras
+
+Poster upload is available at `POST /api/events/:id/poster` with multipart field `file`. JPEG and PNG images up to 5 MB are accepted, stored under server-generated names in `./uploads`, and served through the authorization-checked `GET /api/events/:id/poster` route. Uploads use memory storage until the service verifies ownership. Old posters are removed on replacement and event deletion.
+
+Event update notifications are sent to the event organizer when SMTP is configured. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and optionally `SMTP_FROM` in `.env`. The app does not send email when `SMTP_HOST` is empty. Mail delivery failures are logged and do not undo updates.
+
+Rate limits use in-memory counters. The default is 100 requests per minute, login is limited to 5, event writes to 30, and poster uploads to 10. `GET /api/health` is public and skips throttling. Counters reset when the server restarts.
+
+Resource updates use a role-only `RolesGuard` followed by service-level `EventPolicy` checks. ADMIN can manage all events, ORGANIZER can manage only events where `req.user.id` matches `organizerId`, and STUDENT can read published events only. A different organizer receives 404 to conceal the event, while a student receives 403 because their role forbids writes. Session updates apply the same ownership rule through the parent event. Run `npm run build`, `npm test -- --runInBand`, and `npm run test:e2e -- --runInBand` to verify the API and policy.
+
 Seed event ownership uses organizer IDs 10 and 20. The e2e authorization suite signs role-specific access tokens with the test JWT secret; no public endpoint allows callers to assign themselves privileged roles.
 
 ## API routes

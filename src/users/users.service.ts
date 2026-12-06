@@ -14,6 +14,10 @@ export class UsersService {
     return this.users.find((user) => user.id === id);
   }
 
+  findEmailById(id: number): string | undefined {
+    return this.findById(id)?.email ?? ({ 10: 'user-10@example.edu', 20: 'user-20@example.edu' } as Record<number, string>)[id];
+  }
+
   create(email: string, passwordHash: string): User | undefined {
     if (this.findByEmail(email)) return undefined;
     const user: User = {

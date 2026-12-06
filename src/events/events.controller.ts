@@ -12,6 +12,12 @@ import {
   Req,
   UseGuards,
   UseInterceptors,
+  HttpCode,
+  HttpStatus,
+  Res,
+  UploadedFile,
+  BadRequestException,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
@@ -24,6 +30,13 @@ import { ListEventsQueryDto } from './dto/list-events-query.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { EventsService } from './events.service';
+import { RolesGuard } from '../auth/roles.guard';
+import { Roles } from '../auth/roles.decorator';
+import { UserRole } from '../users/user.model';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { Response } from 'express';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 
 interface AuthenticatedRequest extends Request {
   user: AuthenticatedUser;
@@ -64,6 +77,7 @@ export class EventsController {
   }
 
   @Post()
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @UseGuards(EventAuthorizationGuard)
   @AuthorizeEventAction('create')
   create(@Body() dto: CreateEventDto, @Req() request: AuthenticatedRequest) {
@@ -71,17 +85,19 @@ export class EventsController {
   }
 
   @Patch(':id')
-  @UseGuards(EventAuthorizationGuard)
-  @AuthorizeEventAction('update')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @Roles(UserRole.ADMIN, UserRole.ORGANIZER)
+  @UseGuards(RolesGuard)
   updateEvent(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateEventDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.eventsService.updateEvent(id, dto, request.user);
+    return this.eventsService.update(request.user, id, dto);
   }
 
   @Delete(':id')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @UseGuards(EventAuthorizationGuard)
   @AuthorizeEventAction('delete')
   deleteEvent(@Param('id', ParseIntPipe) id: number, @Req() request: AuthenticatedRequest) {
@@ -89,8 +105,9 @@ export class EventsController {
   }
 
   @Patch(':id/sessions/:sessionId')
-  @UseGuards(EventAuthorizationGuard)
-  @AuthorizeEventAction('session:update')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @Roles(UserRole.ADMIN, UserRole.ORGANIZER)
+  @UseGuards(RolesGuard)
   updateSession(
     @Param('id', ParseIntPipe) id: number,
     @Param('sessionId', ParseIntPipe) sessionId: number,
@@ -98,5 +115,40 @@ export class EventsController {
     @Req() request: AuthenticatedRequest,
   ) {
     return this.eventsService.updateSession(id, sessionId, dto, request.user);
+  }
+
+  @Post(':id/poster')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Roles(UserRole.ADMIN, UserRole.ORGANIZER)
+  @UseGuards(RolesGuard)
+  @UseInterceptors(FileInterceptor('file', {
+    storage: memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 },
+    fileFilter: (_request, file, callback) => {
+      if (file.mimetype !== 'image/jpeg' && file.mimetype !== 'image/png') {
+        callback(new BadRequestException('Only JPEG and PNG posters are allowed'), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  async uploadPoster(
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    if (!file) throw new BadRequestException('Poster file is required');
+    if (file.size > 5 * 1024 * 1024) throw new PayloadTooLargeException('Poster must be 5 MB or smaller');
+    return this.eventsService.savePoster(request.user, id, file);
+  }
+
+  @Get(':id/poster')
+  async getPoster(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() request: AuthenticatedRequest,
+    @Res() response: Response,
+  ) {
+    const poster = await this.eventsService.getPoster(request.user, id);
+    return response.sendFile(poster.path, { headers: { 'Content-Disposition': `inline; filename="${poster.filename}"` } });
   }
 }
