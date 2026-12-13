@@ -7,6 +7,8 @@ import { EventsModule } from './events/events.module';
 import { LoggerMiddleware } from './common/logger.middleware';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { HealthController } from './health.controller';
+import { AiModule } from './ai/ai.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -28,6 +30,8 @@ import { HealthController } from './health.controller';
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
     AuthModule,
     EventsModule,
+    UsersModule,
+    AiModule,
   ],
   controllers: [HealthController],
   providers: [

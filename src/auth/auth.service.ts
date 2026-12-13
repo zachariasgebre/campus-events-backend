@@ -1,14 +1,15 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { randomUUID } from 'crypto';
-import * as argon2 from 'argon2';
+import { createHash, randomUUID } from 'crypto';
+import * as bcrypt from 'bcryptjs';
 import { PublicUser, User } from '../users/user.model';
 import { UsersService } from '../users/users.service';
 import { RegisterDto } from './dto/register.dto';
 
 const INVALID_CREDENTIALS = 'Invalid email or password';
 const INVALID_REFRESH = 'Invalid or expired refresh token';
+const PASSWORD_HASH_ROUNDS = 12;
 
 @Injectable()
 export class AuthService {
@@ -22,7 +23,7 @@ export class AuthService {
     const email = dto.email.trim().toLowerCase();
     if (this.users.findByEmail(email)) throw new ConflictException('Email is already registered');
 
-    const passwordHash = await argon2.hash(dto.password, { type: argon2.argon2id });
+    const passwordHash = await bcrypt.hash(dto.password, PASSWORD_HASH_ROUNDS);
     const user = this.users.create(email, passwordHash);
     if (!user) throw new ConflictException('Email is already registered');
     return this.toPublicUser(user);
@@ -30,12 +31,12 @@ export class AuthService {
 
   async login(email: string, password: string) {
     const user = this.users.findByEmail(email.trim().toLowerCase());
-    if (!user || !(await argon2.verify(user.passwordHash, password))) {
+    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
     const tokens = await this.createTokenPair(user);
-    user.refreshHash = await argon2.hash(tokens.refreshToken, { type: argon2.argon2id });
+    user.refreshHash = await this.hashRefreshToken(tokens.refreshToken);
     return { user: this.toPublicUser(user), ...tokens };
   }
 
@@ -57,14 +58,14 @@ export class AuthService {
 
     let matches = false;
     try {
-      matches = await argon2.verify(currentHash, refreshToken);
+      matches = await bcrypt.compare(this.digestRefreshToken(refreshToken), currentHash);
     } catch {
       matches = false;
     }
     if (!matches) throw new UnauthorizedException(INVALID_REFRESH);
 
     const tokens = await this.createTokenPair(user);
-    const nextHash = await argon2.hash(tokens.refreshToken, { type: argon2.argon2id });
+    const nextHash = await this.hashRefreshToken(tokens.refreshToken);
     if (!this.users.replaceRefreshHash(user.id, currentHash, nextHash)) {
       throw new UnauthorizedException(INVALID_REFRESH);
     }
@@ -95,6 +96,14 @@ export class AuthService {
       },
     );
     return { accessToken, refreshToken };
+  }
+
+  private hashRefreshToken(token: string): Promise<string> {
+    return bcrypt.hash(this.digestRefreshToken(token), PASSWORD_HASH_ROUNDS);
+  }
+
+  private digestRefreshToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
   }
 
   private toPublicUser(user: User): PublicUser {

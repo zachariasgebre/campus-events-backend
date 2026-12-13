@@ -31,10 +31,7 @@ export class EventAuthorizationGuard implements CanActivate {
     }
 
     const eventId = this.parseId(request.params.id, 'event id');
-    if (action === 'session:update') {
-      const sessionId = this.parseId(request.params.sessionId, 'session id');
-      this.events.assertCanUpdateSession(eventId, sessionId, user);
-    } else if (action === 'update' || action === 'delete') {
+    if (action === 'delete') {
       this.events.assertCanManageEvent(eventId, user);
     }
     return true;

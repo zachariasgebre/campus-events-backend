@@ -1,11 +1,16 @@
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { ApiExceptionFilter } from './common/api-exception.filter';
+import helmetDefault from 'helmet';
+
+const helmet = require('helmet') as typeof helmetDefault;
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api');
+  app.use(helmet());
   app.enableCors({
     origin: process.env.FRONTEND_ORIGIN || 'http://localhost:3000',
   });
@@ -16,6 +21,7 @@ async function bootstrap() {
       transform: true,
     }),
   );
+  app.useGlobalFilters(new ApiExceptionFilter());
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Campus Events API')
@@ -28,8 +34,9 @@ async function bootstrap() {
 
   const port = Number(process.env.PORT) || 3001;
   await app.listen(port);
-  console.log(`Campus Events API listening at http://localhost:${port}/api`);
-  console.log(`Swagger UI available at http://localhost:${port}/api/docs`);
+  const logger = new Logger('Bootstrap');
+  logger.log(`Campus Events API listening at http://localhost:${port}/api`);
+  logger.log(`Swagger UI available at http://localhost:${port}/api/docs`);
 }
 
 void bootstrap();

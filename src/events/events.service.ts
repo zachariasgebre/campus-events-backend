@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { UserRole } from '../users/user.model';
 import { CreateEventDto } from './dto/create-event.dto';
 import { ListEventsQueryDto } from './dto/list-events-query.dto';
@@ -11,6 +11,10 @@ import { UsersService } from '../users/users.service';
 import { promises as fs } from 'fs';
 import { join } from 'path';
 import { randomBytes } from 'crypto';
+import { EventsGateway } from './events.gateway';
+import type sharpType from 'sharp';
+
+const sharp = require('sharp') as typeof sharpType;
 
 const dateFromToday = (offsetDays: number, hour = 17) => {
   const date = new Date();
@@ -47,7 +51,12 @@ export class EventsService {
   ];
   private nextEventId = 103;
 
-  constructor(private readonly policy: EventPolicy, private readonly mail: MailService, private readonly users: UsersService) {}
+  constructor(
+    private readonly policy: EventPolicy,
+    private readonly mail: MailService,
+    private readonly users: UsersService,
+    private readonly gateway: EventsGateway,
+  ) {}
 
   findAll(query: ListEventsQueryDto, user: AuthenticatedUser): PaginatedEvents {
     let results = this.visibleEvents(user);
@@ -91,6 +100,7 @@ export class EventsService {
     this.policy.assertCanCreate(user);
     const event: Event = { id: this.nextEventId++, ...dto, organizerId: user.id };
     this.events.push(event);
+    this.gateway.publishChange('created', event);
     return event;
   }
 
@@ -105,6 +115,7 @@ export class EventsService {
     }
     const { title, description, location, eventDate, category, isPublished } = dto;
     Object.assign(event, Object.fromEntries(Object.entries({ title, description, location, eventDate, category, isPublished }).filter(([, value]) => value !== undefined)));
+    this.gateway.publishChange('updated', event);
     if (user.id !== event.organizerId) {
       const email = this.users.findEmailById(event.organizerId);
       if (email && this.mail.isConfigured()) {
@@ -129,11 +140,19 @@ export class EventsService {
       if (this.policy.isOrganizer(user)) throw new NotFoundException('Event not found');
       throw new ForbiddenException('Students cannot modify events or sessions');
     }
-    const extension = file.mimetype === 'image/jpeg' ? '.jpg' : '.png';
+    const metadata = await sharp(file.buffer, { limitInputPixels: 40_000_000 }).metadata().catch(() => undefined);
+    const isJpeg = metadata?.format === 'jpeg' && file.mimetype === 'image/jpeg';
+    const isPng = metadata?.format === 'png' && file.mimetype === 'image/png';
+    if (!isJpeg && !isPng) throw new BadRequestException('File content must be a valid JPEG or PNG image');
+    const extension = isJpeg ? '.jpg' : '.png';
     const filename = `${Date.now()}-${randomBytes(8).toString('hex')}${extension}`;
     const uploadDirectory = join(process.cwd(), 'uploads');
     await fs.mkdir(uploadDirectory, { recursive: true });
-    await fs.writeFile(join(uploadDirectory, filename), file.buffer, { flag: 'wx' });
+    const processedImage = await sharp(file.buffer, { limitInputPixels: 40_000_000 })
+      .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+      .toFormat(isJpeg ? 'jpeg' : 'png')
+      .toBuffer();
+    await fs.writeFile(join(uploadDirectory, filename), processedImage, { flag: 'wx' });
     const oldPoster = event.posterFile;
     event.posterFile = filename;
     if (oldPoster) await fs.unlink(join(uploadDirectory, oldPoster)).catch(() => undefined);
@@ -151,6 +170,7 @@ export class EventsService {
     const event = this.getEventOrThrow(id);
     this.policy.assertCanManage(user, event);
     this.events.splice(this.events.indexOf(event), 1);
+    this.gateway.publishChange('deleted', event);
     if (event.posterFile) await fs.unlink(join(process.cwd(), 'uploads', event.posterFile)).catch(() => undefined);
     for (let index = this.sessions.length - 1; index >= 0; index--) {
       if (this.sessions[index].eventId === id) this.sessions.splice(index, 1);
@@ -180,13 +200,6 @@ export class EventsService {
 
   assertCanManageEvent(eventId: number, user: AuthenticatedUser): void {
     this.policy.assertCanManage(user, this.getEventOrThrow(eventId));
-  }
-
-  assertCanUpdateSession(eventId: number, sessionId: number, user: AuthenticatedUser): void {
-    const event = this.getEventOrThrow(eventId);
-    const session = this.sessions.find((item) => item.id === sessionId);
-    if (!session || session.eventId !== event.id) throw new NotFoundException('Session not found');
-    this.policy.assertCanManage(user, event);
   }
 
   private visibleEvents(user: AuthenticatedUser): Event[] {

@@ -12,14 +12,12 @@ import {
   Req,
   UseGuards,
   UseInterceptors,
-  HttpCode,
-  HttpStatus,
   Res,
   UploadedFile,
   BadRequestException,
   PayloadTooLargeException,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { TimingInterceptor } from '../common/timing.interceptor';
 import { AuthenticatedUser } from './event.policy';
@@ -36,7 +34,7 @@ import { UserRole } from '../users/user.model';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { Response } from 'express';
-import { SkipThrottle, Throttle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 
 interface AuthenticatedRequest extends Request {
   user: AuthenticatedUser;
@@ -121,6 +119,8 @@ export class EventsController {
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.ORGANIZER)
   @UseGuards(RolesGuard)
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
   @UseInterceptors(FileInterceptor('file', {
     storage: memoryStorage(),
     limits: { fileSize: 5 * 1024 * 1024 },

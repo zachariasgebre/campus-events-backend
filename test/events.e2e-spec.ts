@@ -2,6 +2,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import request = require('supertest');
+import { ApiExceptionFilter } from '../src/common/api-exception.filter';
 
 describe('Campus Events API with JWT authentication (e2e)', () => {
   let app: INestApplication;
@@ -20,6 +21,7 @@ describe('Campus Events API with JWT authentication (e2e)', () => {
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    app.useGlobalFilters(new ApiExceptionFilter());
     await app.init();
   });
 
@@ -65,6 +67,25 @@ describe('Campus Events API with JWT authentication (e2e)', () => {
     expect(response.body).toMatchObject({ id: 1, email, roles: ['STUDENT'] });
   });
 
+  it('returns the current user profile without private fields', async () => {
+    const response = await api().get('/api/users/me').set('Authorization', `Bearer ${accessToken}`).expect(200);
+    expect(response.body).toMatchObject({ id: 1, email, roles: ['STUDENT'] });
+    expect(response.body).not.toHaveProperty('passwordHash');
+    expect(response.body).not.toHaveProperty('refreshHash');
+  });
+
+  it('returns a clear service-unavailable response when AI credentials are absent', async () => {
+    const organizer = await app.get(JwtService).signAsync(
+      { sub: 10, email: 'organizer@example.edu', roles: ['ORGANIZER'] },
+      { secret: process.env.JWT_ACCESS_SECRET, expiresIn: '15m', algorithm: 'HS256' },
+    );
+    const response = await api().post('/api/ai/event-description')
+      .set('Authorization', `Bearer ${organizer}`)
+      .send({ prompt: 'Describe a campus robotics demonstration for students.' })
+      .expect(503);
+    expect(response.body).toMatchObject({ statusCode: 503, message: 'AI description service is not configured' });
+  });
+
   it('rejects tampered and expired bearer tokens', async () => {
     const tampered = `${accessToken.slice(0, -1)}x`;
     await api().get('/api/auth/me').set('Authorization', `Bearer ${tampered}`).expect(401);
@@ -90,6 +111,12 @@ describe('Campus Events API with JWT authentication (e2e)', () => {
 
   it('rejects an invalid refresh token', async () => {
     await api().post('/api/auth/refresh').send({ refreshToken: 'not-a-jwt' }).expect(401);
+  });
+
+  it('limits login to five attempts per minute', async () => {
+    await api().post('/api/auth/login').send({ email, password: 'WrongPassword7!' }).expect(401);
+    await api().post('/api/auth/login').send({ email, password: 'WrongPassword7!' }).expect(401);
+    await api().post('/api/auth/login').send({ email, password: 'WrongPassword7!' }).expect(429);
   });
 
   it('requires access authentication for logout and invalidates refresh after logout', async () => {

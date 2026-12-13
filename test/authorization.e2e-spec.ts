@@ -3,6 +3,10 @@ import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import request = require('supertest');
 import { UserRole } from '../src/users/user.model';
+import type sharpType from 'sharp';
+import { ApiExceptionFilter } from '../src/common/api-exception.filter';
+
+const sharp = require('sharp') as typeof sharpType;
 
 describe('Campus Fair authorization (e2e)', () => {
   let app: INestApplication;
@@ -16,6 +20,7 @@ describe('Campus Fair authorization (e2e)', () => {
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    app.useGlobalFilters(new ApiExceptionFilter());
     await app.init();
   });
 
@@ -157,5 +162,32 @@ describe('Campus Fair authorization (e2e)', () => {
   it('allows ADMIN to delete any event and rejects deleting another organizer event', async () => {
     await api().delete('/api/events/4').set('Authorization', await bearer(10, UserRole.ORGANIZER)).expect(404);
     await api().delete('/api/events/4').set('Authorization', await bearer(1, UserRole.ADMIN)).expect(200);
+  });
+
+  it('validates actual poster content, resizes it, and serves it only to users who can view the event', async () => {
+    const image = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#336699' } }).png().toBuffer();
+    const organizer = await bearer(10, UserRole.ORGANIZER);
+    const student = await bearer(30, UserRole.STUDENT);
+
+    await api().post('/api/events/101/poster').set('Authorization', organizer)
+      .attach('file', image, { filename: 'spoofed.jpg', contentType: 'image/jpeg' }).expect(400);
+    const upload = await api().post('/api/events/101/poster').set('Authorization', organizer)
+      .attach('file', image, { filename: 'poster.png', contentType: 'image/png' }).expect(201);
+    expect(upload.body).toMatchObject({ eventId: 101 });
+    expect(upload.body.posterFile).toMatch(/^[0-9]+-[a-f0-9]+\.png$/);
+
+    await api().get('/api/events/101/poster').set('Authorization', student)
+      .expect(200).expect('Content-Type', /image\/png/);
+    await api().post('/api/events/101/poster').set('Authorization', await bearer(20, UserRole.ORGANIZER))
+      .attach('file', image, { filename: 'poster.png', contentType: 'image/png' }).expect(404);
+    await api().delete('/api/events/101').set('Authorization', organizer).expect(200);
+  });
+
+  it('returns the public health response and consistent API errors', async () => {
+    await api().get('/api/health').expect(200, { status: 'ok' });
+    const response = await api().get('/api/events/not-an-id')
+      .set('Authorization', await bearer(1, UserRole.ADMIN)).expect(400);
+    expect(response.body).toMatchObject({ statusCode: 400, message: expect.any(String), path: '/api/events/not-an-id' });
+    expect(response.body.requestId).toEqual(expect.any(String));
   });
 });

@@ -14,6 +14,9 @@ export class MailService {
       host: config.get<string>('SMTP_HOST'),
       port: Number(config.get<string>('SMTP_PORT') || 587),
       secure: Number(config.get<string>('SMTP_PORT')) === 465,
+      connectionTimeout: 5000,
+      greetingTimeout: 5000,
+      socketTimeout: 10000,
       auth: config.get<string>('SMTP_USER') ? {
         user: config.get<string>('SMTP_USER'),
         pass: config.get<string>('SMTP_PASS'),
@@ -23,9 +26,8 @@ export class MailService {
 
   async sendEventUpdated(to: string, title: string): Promise<void> {
     if (!this.configured) return;
-    const from = this.escapeHtml(this.configFrom());
     await this.transporter.sendMail({
-      from,
+      from: this.configFrom(),
       to,
       subject: 'Your campus event was updated',
       text: `An administrator updated your event: ${title}`,
