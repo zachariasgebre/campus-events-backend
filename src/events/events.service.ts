@@ -203,13 +203,16 @@ export class EventsService {
   }
 
   private visibleEvents(user: AuthenticatedUser): Event[] {
-    if (user.roles?.includes(UserRole.ADMIN) || user.roles?.includes(UserRole.ORGANIZER) || user.role === UserRole.ADMIN || user.role === UserRole.ORGANIZER) {
-      return [...this.events];
-    }
-    if (!user.roles?.includes(UserRole.STUDENT) && user.role !== UserRole.STUDENT) {
+    if (user.roles?.includes(UserRole.ADMIN) || user.role === UserRole.ADMIN) return [...this.events];
+    if (
+      !user.roles?.includes(UserRole.ORGANIZER) &&
+      user.role !== UserRole.ORGANIZER &&
+      !user.roles?.includes(UserRole.STUDENT) &&
+      user.role !== UserRole.STUDENT
+    ) {
       throw new ForbiddenException('Unrecognized role');
     }
-    return this.events.filter((event) => event.isPublished);
+    return this.events.filter((event) => this.policy.canView(user, event));
   }
 
   private getEventOrThrow(id: number): Event {

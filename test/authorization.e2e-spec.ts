@@ -152,6 +152,25 @@ describe('Campus Fair authorization (e2e)', () => {
     await api().get('/api/events/5').set('Authorization', await bearer(30, UserRole.STUDENT)).expect(404);
   });
 
+  it('limits ORGANIZER lists to published events and events they own', async () => {
+    const organizer = await bearer(10, UserRole.ORGANIZER);
+    const ownDraft = await api().post('/api/events').set('Authorization', organizer).send({
+      title: 'Organizer Draft',
+      description: 'Private draft for its organizer.',
+      location: 'Campus Hall',
+      eventDate: '2030-05-20T16:00:00.000Z',
+      category: 'Workshop',
+      isPublished: false,
+    }).expect(201);
+
+    const response = await api().get('/api/events?limit=100').set('Authorization', organizer).expect(200);
+    const eventIds = response.body.items.map((event: { id: number }) => event.id);
+    expect(eventIds).toContain(4);
+    expect(eventIds).toContain(ownDraft.body.id);
+    expect(eventIds).not.toContain(5);
+    expect(eventIds).not.toContain(8);
+  });
+
   it('lets an owner delete their event', async () => {
     const organizer = await bearer(10, UserRole.ORGANIZER);
     const response = await api().delete('/api/events/6').set('Authorization', organizer).expect(200);

@@ -1,10 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
 import { User, UserRole } from './user.model';
 
 @Injectable()
-export class UsersService {
+export class UsersService implements OnModuleInit {
   private readonly users: User[] = [];
   private nextId = 1;
+
+  async onModuleInit(): Promise<void> {
+    if (process.env.SEED_DEMO_USERS !== 'true') return;
+
+    await this.createDemoUser('admin@campus.local', 'CampusAdmin123!', UserRole.ADMIN);
+    await this.createDemoUser('organizer@campus.local', 'CampusOrganizer123!', UserRole.ORGANIZER);
+  }
 
   findByEmail(email: string): User | undefined {
     return this.users.find((user) => user.email === email);
@@ -34,6 +42,18 @@ export class UsersService {
     };
     this.users.push(user);
     return user;
+  }
+
+  private async createDemoUser(email: string, password: string, role: UserRole): Promise<void> {
+    if (this.findByEmail(email)) return;
+    const user: User = {
+      id: this.nextId++,
+      email,
+      passwordHash: await bcrypt.hash(password, 12),
+      refreshHash: null,
+      roles: [role],
+    };
+    this.users.push(user);
   }
 
   replaceRefreshHash(id: number, expectedHash: string, nextHash: string): boolean {

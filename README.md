@@ -15,6 +15,17 @@ Set distinct, long, random `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` values i
 npm run start:dev
 ```
 
+To start with local demo accounts for role testing, use `npm run start:dev:seed` instead. It creates these in-memory accounts at startup:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| ADMIN | `admin@campus.local` | `CampusAdmin123!` |
+| ORGANIZER | `organizer@campus.local` | `CampusOrganizer123!` |
+
+Log in through `POST /api/auth/login` in Swagger and use the returned `accessToken` with **Authorize**. These fixed credentials are for local development only. The seeded users and all other in-memory data are recreated when the server starts; regular `npm run start:dev` does not create them.
+
+The demo organizer receives user ID `2`. Seeded sample events belong to organizer IDs `10` and `20`, so the demo account can view published samples but cannot manage them. Create an event while logged in as the demo organizer to get an event it owns.
+
 The API listens at `http://localhost:3001/api`; Swagger UI is at `http://localhost:3001/api/docs`. Access tokens expire after 15 minutes and refresh tokens after 7 days. In-memory users and event data reset when the process restarts; this is a learning project, not production persistence.
 
 ## NestJS modules
@@ -36,11 +47,11 @@ Access and refresh JWTs use separate secrets and HS256. The access payload conta
 Roles are `ADMIN`, `ORGANIZER`, and `STUDENT`.
 
 - **ADMIN** can create, view, update, and delete any event and manage sessions under any event.
-- **ORGANIZER** can create events and manage only events and sessions they own.
+- **ORGANIZER** can view published events and their own unpublished events. They can create events and manage only events and sessions they own.
 - **STUDENT** can view only published events and their sessions; event and session mutations return 403.
 - Event owners are represented by `organizerId`. New event ownership is set from authenticated `req.user.id`; request bodies cannot set or change it.
 - Before a session update, the service checks that the session exists and belongs to the event in the URL.
-- An organizer accessing another organizer's event or session gets 404 to conceal resource existence. A student attempting to modify an existing visible resource gets 403. Missing events/sessions and mismatched event/session IDs return 404.
+- An organizer attempting to manage another organizer's event or session gets 404 to conceal resource existence. A student attempting to modify an existing visible resource gets 403. Missing events/sessions and mismatched event/session IDs return 404.
 
 The controller uses an authorization guard and reusable `EventPolicy`; the service repeats the ownership checks before changing data. This keeps the invariant enforced even when a service method is called outside the HTTP controller.
 
@@ -77,9 +88,9 @@ Seed event ownership uses organizer IDs 10 and 20. The e2e authorization suite s
 | `GET /api/auth/me` | Bearer access token | Return current user |
 | `POST /api/auth/logout` | Bearer access token | Clear refresh session |
 | `GET /api/users/me` | Bearer access token | Return the authenticated user's safe profile |
-| `GET /api/events` | Bearer access token | Filter, sort, and paginate; students see published events only |
+| `GET /api/events` | Bearer access token | Filter, sort, and paginate; students see published events, organizers see published and owned events, admins see all |
 | `GET /api/events/upcoming` | Bearer access token | Upcoming visible events |
-| `GET /api/events/:id` | Bearer access token | One visible event |
+| `GET /api/events/:id` | Bearer access token | One published event, or an unpublished event owned by the organizer or viewed by an admin |
 | `GET /api/events/:id/sessions` | Bearer access token | Sessions for a visible event |
 | `POST /api/events` | ADMIN or ORGANIZER | Create; owner comes from `req.user.id` |
 | `PATCH /api/events/:id` | ADMIN or owning ORGANIZER | Update event |
